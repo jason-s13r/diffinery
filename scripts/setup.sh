@@ -19,8 +19,12 @@
 #   GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_URL
 #                          the GitHub App of GitHub runners (docs/self-hosting/configuration.md#github-runners)
 #   ROLLOUT_WAIT_MINUTES   how long to wait for the container rollout (default 10)
-#   CLOUDFLARE_API_BASE_URL  another Cloudflare-compatible API (default Cloudflare's)
+#   CLOUDFLARE_API_BASE_URL  another Cloudflare-compatible API, such as Homeflare's (default Cloudflare's).
+#                          Steps that need Cloudflare itself (the zone check, R2 lifecycle rules, Email
+#                          Sending setup and events, Turnstile and Access) are skipped there; see
+#                          HOMEFLARE.md.
 #   CLOUDFLARE_CONTAINER_REGISTRY  the registry runner images go to (default registry.cloudflare.com)
+#   TURNSTILE_SITE_KEY, TURNSTILE_SECRET  a Turnstile widget's keys, for an API without Turnstile
 #
 # Every step is idempotent: it creates only what is missing and keeps your data and secrets, so run
 # it again to update. Secrets are never printed. Needs Node.js 22+, pnpm, jq, curl, openssl and Docker.
@@ -30,6 +34,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/apps/diffinery"
 CF_API="${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}"
 PLACEHOLDER_D1="00000000-0000-0000-0000-000000000000"
+# 1 on Cloudflare's own API; 0 on another Cloudflare-compatible one (Homeflare), which skips the
+# steps that need Cloudflare itself.
+ON_CLOUDFLARE=1
+[[ "$CF_API" == https://api.cloudflare.com/* ]] || ON_CLOUDFLARE=0
+export ON_CLOUDFLARE
 DRY_RUN=0
 ASK=1
 
@@ -152,12 +161,16 @@ else
   fi
   jq -e '.success == true and .result.status == "active"' >/dev/null 2>&1 <<<"$verify" || die "Cloudflare doesn't accept the API token: $(errors_of "$verify")"
   info "the token is valid and active"
+  if ((ON_CLOUDFLARE == 0)); then
+    info "API: $CF_API (not Cloudflare's: the zone check, R2 lifecycle rules, Email Sending setup, Turnstile and Access are skipped)"
+  else
   zones="$(cf_get "/zones?name=$ZONE&account.id=$CLOUDFLARE_ACCOUNT_ID" || true)"
   jq -e '.success == true' >/dev/null 2>&1 <<<"$zones" || die "couldn't look up the zone $ZONE: $(errors_of "$zones")"
   zone_status="$(jq -r '.result[0].status // empty' <<<"$zones")"
   [[ -n "$zone_status" ]] || die "the zone $ZONE isn't in account $CLOUDFLARE_ACCOUNT_ID, or the token can't see it. Add the domain to the account, give the token Zone → Zone → Read on it, or set DIFFINERY_ZONE if the zone that holds $DIFFINERY_DOMAIN is another one."
   [[ "$zone_status" == active ]] || warn "the zone $ZONE is $zone_status, not active: the route serves nothing until its nameservers point at Cloudflare"
   info "zone $ZONE is in the account ($zone_status)"
+  fi
 fi
 
 cd "$ROOT"
@@ -223,7 +236,7 @@ step "Waiting for new containers to get the new image"
 step "Worker secrets (generated on the first deploy; never printed)"
 "$ROOT/scripts/ensure-secrets.sh"
 
-if [[ -z "$ACCESS_TEAM" ]]; then
+if [[ -z "$ACCESS_TEAM" ]] && ((ON_CLOUDFLARE)); then
   step "Finishing the Access setup (first deploy)"
   : >"$OUTPUTS"
   GITHUB_OUTPUT="$OUTPUTS" "$ROOT/scripts/bootstrap.sh"
@@ -239,12 +252,18 @@ for _ in $(seq 1 30); do
   [[ "$code" == 200 ]] && break
   sleep 10
 done
-[[ "$code" == 200 ]] || die "https://$DIFFINERY_DOMAIN/healthz did not return 200 (last: ${code:-no answer}). Check that the $DIFFINERY_DOMAIN DNS record is proxied (orange cloud); a new certificate can take a few minutes, so run this again."
+if ((ON_CLOUDFLARE)); then
+  [[ "$code" == 200 ]] || die "https://$DIFFINERY_DOMAIN/healthz did not return 200 (last: ${code:-no answer}). Check that the $DIFFINERY_DOMAIN DNS record is proxied (orange cloud); a new certificate can take a few minutes, so run this again."
+else
+  [[ "$code" == 200 ]] || die "https://$DIFFINERY_DOMAIN/healthz did not return 200 (last: ${code:-no answer}). Check that $DIFFINERY_DOMAIN resolves to the host serving $CF_API and that the Worker started."
+fi
 info "/healthz -> 200"
 curl -sS "https://$DIFFINERY_DOMAIN/login" | grep -q "Sign in with a passkey" || die "/login is not the Diffinery sign-in page: check DIFFINERY_DOMAIN, DIFFINERY_ZONE and the route in apps/diffinery/wrangler.deploy.jsonc"
 info "/login serves the passkey sign-in page"
 loc="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "https://$DIFFINERY_DOMAIN/auth/access" || true)"
-if [[ "$loc" == 302\ https://*.cloudflareaccess.com/* ]]; then
+if ((ON_CLOUDFLARE == 0)); then
+  info "no Cloudflare Access here: the first administrator signs up with SIGNUP=open (needs TURNSTILE_SITE_KEY and TURNSTILE_SECRET and email), see HOMEFLARE.md"
+elif [[ "$loc" == 302\ https://*.cloudflareaccess.com/* ]]; then
   info "/auth/access is behind Cloudflare Access"
 else
   warn "/auth/access is not behind Cloudflare Access yet ($loc), so email recovery and the first admin sign-in won't work. Set ACCESS_TEAM_DOMAIN and run this again."
@@ -254,4 +273,4 @@ echo
 echo "Diffinery is live at https://$DIFFINERY_DOMAIN."
 echo "Sign in as the first administrator at https://$DIFFINERY_DOMAIN/auth/access with an email in BOOTSTRAP_ADMINS,"
 echo "then add a passkey. Run scripts/setup.sh again at any time to update."
-[[ -n "$ACCESS_TEAM" ]] || warn "the Access team domain is still unknown; set ACCESS_TEAM_DOMAIN (Zero Trust → Settings → Custom pages shows it) and run this again"
+[[ -n "$ACCESS_TEAM" ]] || ((ON_CLOUDFLARE == 0)) || warn "the Access team domain is still unknown; set ACCESS_TEAM_DOMAIN (Zero Trust → Settings → Custom pages shows it) and run this again"

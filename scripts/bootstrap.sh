@@ -27,6 +27,9 @@ APP="$ROOT/apps/diffinery"
 WRANGLER=(pnpm --dir "$APP" exec wrangler)
 CF_API="${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}"
 API="$CF_API/accounts/$CLOUDFLARE_ACCOUNT_ID"
+# 0 on another Cloudflare-compatible API (Homeflare): the steps that need Cloudflare itself are skipped.
+ON_CLOUDFLARE=1
+[[ "$CF_API" == https://api.cloudflare.com/* ]] || ON_CLOUDFLARE=0
 
 cf() { # cf METHOD PATH [JSON]
   local method="$1" path="$2" body="${3:-}"
@@ -75,6 +78,9 @@ LIFECYCLE='{"rules":[
   {"id":"action-mirror-30d","enabled":true,"conditions":{"prefix":"action-mirror/"},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}
 ]}'
 # Applied on every deploy; a failure stops it, since a wrong rule can delete data.
+if ((ON_CLOUDFLARE == 0)); then
+  warn "R2 lifecycle rules are skipped on $CF_API: transient objects (logs, artifacts, archives, exports) don't age out by themselves."
+else
 RESULT="$(cf PUT "/r2/buckets/diffinery-data/lifecycle" "$LIFECYCLE")"
 if ! jq -e '.success' >/dev/null <<<"$RESULT"; then
   echo "could not set the R2 lifecycle rules (token has R2: Edit?): $(jq -c '.errors // .' <<<"$RESULT" 2>/dev/null || echo "$RESULT")" >&2
@@ -86,6 +92,7 @@ if jq -e '[.result.rules[]? | select(.deleteObjectsTransition != null and ((.con
   exit 1
 fi
 echo "R2 lifecycle rules set"
+fi
 endlog
 
 # ------------------------------------------------------------------ Queues
@@ -163,12 +170,16 @@ subscribe_mail_events() {
     warn "Could not subscribe diffinery-mail-events to Email Sending's bounce and complaint events for $SEND_DOMAIN. The token needs $SUB_PERMISSION (and $SEND_DOMAIN onboarded to Email Sending). Cloudflare said: $(api_errors "$res")"
   fi
 }
-subscribe_mail_events
+if ((ON_CLOUDFLARE)); then subscribe_mail_events; else echo "skipped on $CF_API: bounces and complaints don't reach the suppression list by themselves"; fi
 endlog
 
 # ------------------------------------------------------------------ Email Sending
 # notifications@<MAIL_DOMAIN or DIFFINERY_DOMAIN>; warns (and email is skipped) until the domain is onboarded.
-DIFFINERY_DOMAIN="$DOMAIN" "$ROOT/scripts/email-sending.sh" || warn "Email Sending check failed; email may not be delivered."
+if ((ON_CLOUDFLARE)); then
+  DIFFINERY_DOMAIN="$DOMAIN" "$ROOT/scripts/email-sending.sh" || warn "Email Sending check failed; email may not be delivered."
+else
+  echo "Email Sending setup skipped on $CF_API: the sending domain is set up wherever that API sends from."
+fi
 
 # ------------------------------------------------------------------ Turnstile
 # The widget "diffinery <DIFFINERY_DOMAIN>", created when missing, so people who aren't signed in can
@@ -178,19 +189,28 @@ DIFFINERY_DOMAIN="$DOMAIN" "$ROOT/scripts/email-sending.sh" || warn "Email Sendi
 # Account → Turnstile → Edit; without it turnstile.sh warns, naming it, and the deploy goes on with
 # anonymous reports refused. Sign-up stays as SIGNUP says: keys alone don't open it.
 log "Turnstile"
-TURNSTILE_SITE_KEY="$(DIFFINERY_DOMAIN="$DOMAIN" "$ROOT/scripts/turnstile.sh")" || { warn "scripts/turnstile.sh failed; anonymous security reports stay refused."; TURNSTILE_SITE_KEY=""; }
+if ((ON_CLOUDFLARE)); then
+  TURNSTILE_SITE_KEY="$(DIFFINERY_DOMAIN="$DOMAIN" "$ROOT/scripts/turnstile.sh")" || { warn "scripts/turnstile.sh failed; anonymous security reports stay refused."; TURNSTILE_SITE_KEY=""; }
+else
+  # No Turnstile API here: a widget made in the Cloudflare dashboard, its keys in the environment.
+  TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY:-}"
+  [[ -n "$TURNSTILE_SITE_KEY" ]] || warn "No TURNSTILE_SITE_KEY: open sign-up and anonymous security reports stay off."
+fi
 echo "site key: ${TURNSTILE_SITE_KEY:-none}"
 endlog
 
 # ------------------------------------------------------------------ Access
 log "Cloudflare Access"
 TEAM="${ACCESS_TEAM_DOMAIN:-}"
-if [[ -z "$TEAM" ]]; then
+if [[ -z "$TEAM" ]] && ((ON_CLOUDFLARE)); then
   TEAM="$(cf GET /access/organizations | jq -r '.result.auth_domain // empty' || true)"
 fi
-APPS="$(cf GET "/access/apps?per_page=100" || echo '{}')"
 AUD=""
-if ! jq -e '.success' >/dev/null <<<"$APPS"; then
+APPS='{}'
+((ON_CLOUDFLARE == 0)) || APPS="$(cf GET "/access/apps?per_page=100" || echo '{}')"
+if ((ON_CLOUDFLARE == 0)); then
+  echo "Access skipped on $CF_API: passkeys work; email recovery and the /auth/access first sign-in stay off."
+elif ! jq -e '.success' >/dev/null <<<"$APPS"; then
   warn "Could not read Access applications (token needs Access: Apps and Policies Edit). Passkeys work; email recovery stays off."
 else
   # People sign in with passkeys. Access guards only /auth/access, the email-based
@@ -217,11 +237,11 @@ else
     cf DELETE "/access/apps/$BYPASS_ID" | jq -e '.success' >/dev/null && echo "removed the old Access bypass app" || warn "Could not remove the old Access bypass application."
   fi
 fi
-if [[ -z "$TEAM" ]]; then
+if [[ -z "$TEAM" ]] && ((ON_CLOUDFLARE)); then
   # Fall back to the sign-in redirect, which names the team domain.
   TEAM="$(curl -sS -o /dev/null -w '%{redirect_url}' "https://$DOMAIN/auth/access" | sed -nE 's#^https://([^/]+\.cloudflareaccess\.com)/.*#\1#p' || true)"
 fi
-[[ -n "$TEAM" ]] || warn "Access team domain unknown; set the ACCESS_TEAM_DOMAIN repository variable (Zero Trust → Settings → Custom pages shows it)."
+[[ -n "$TEAM" ]] || ((ON_CLOUDFLARE == 0)) || warn "Access team domain unknown; set the ACCESS_TEAM_DOMAIN repository variable (Zero Trust → Settings → Custom pages shows it)."
 echo "team=${TEAM:-?} aud=${AUD:+set}"
 endlog
 

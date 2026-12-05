@@ -36,7 +36,11 @@ fi
 # Without the Turnstile permission this warns (scripts/turnstile.sh names it) and the deploy goes on:
 # people who aren't signed in can't send security reports until it's set.
 SITE_KEY="$(tail -n +2 "$APP/wrangler.deploy.jsonc" | jq -r '.vars.TURNSTILE_SITE_KEY // empty')"
-if [[ -n "$SITE_KEY" ]] && ! grep -qx TURNSTILE_SECRET <<<"$EXISTING"; then
+if [[ -n "$SITE_KEY" && -n "${TURNSTILE_SECRET:-}" ]] && ! grep -qx TURNSTILE_SECRET <<<"$EXISTING"; then
+  # A widget's secret from the environment (an API without Turnstile, such as Homeflare's).
+  printf '%s' "$TURNSTILE_SECRET" | "${WRANGLER[@]}" secret put TURNSTILE_SECRET -c wrangler.deploy.jsonc >/dev/null
+  echo "set TURNSTILE_SECRET"
+elif [[ -n "$SITE_KEY" ]] && ! grep -qx TURNSTILE_SECRET <<<"$EXISTING"; then
   if "$ROOT/scripts/turnstile.sh" secret "$SITE_KEY" -c wrangler.deploy.jsonc; then
     echo "set TURNSTILE_SECRET"
   else

@@ -34,7 +34,9 @@ if (values["public-url"]) {
   if (url.protocol !== "https:" || url.pathname !== "/") throw new Error("--public-url must be an https origin, like https://git.example.com");
   cfg.vars.PUBLIC_URL = url.origin;
   const zone = values.zone ?? url.hostname.split(".").slice(-2).join(".");
-  cfg.routes = [{ pattern: `${url.hostname}/*`, zone_name: zone }];
+  // On another Cloudflare-compatible API (Homeflare), a custom domain: the zone isn't Cloudflare's.
+  const onCloudflare = (process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/").startsWith("https://api.cloudflare.com/");
+  cfg.routes = onCloudflare ? [{ pattern: `${url.hostname}/*`, zone_name: zone }] : [{ pattern: url.hostname, custom_domain: true }];
   cfg.vars.MAIL_FROM = `notifications@${url.hostname}`;
 }
 if (values["mail-from"]) cfg.vars.MAIL_FROM = values["mail-from"];
