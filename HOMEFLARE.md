@@ -10,6 +10,8 @@ plus a few commits, each one droppable or fit to send upstream on its own:
   itself.
 - `scripts/setup.sh` reading the `/login` page before matching it: `curl | grep -q`
   fails under `pipefail` when grep stops early.
+- `CONTAINER_MAX_INSTANCE_TYPE` in `scripts/render-config.mjs`, for a machine smaller than Cloudflare's
+  ([Container sizes](#container-sizes)).
 
 Rebase onto upstream when it moves:
 
@@ -59,6 +61,21 @@ homeflare-wrangler --env-file ~/.config/homeflare/diffinery.env run scripts/setu
 
 `homeflare-wrangler` reads the Homeflare API token from `~/.config/homeflare/wrangler.env` and sets
 `CLOUDFLARE_API_BASE_URL` itself. Run it again to update.
+
+### Container sizes
+
+celld reserves each running container's whole instance type: a large runner (`standard-4`) books 12 GiB
+and 4 vCPUs, so a few at once fill a home machine. celld starts a container only while the running ones'
+reservations fit its container budget (`CELLD_CONTAINER_MEMORY_MB` in Homeflare's `homeflare.env`; 80% of
+the machine's memory by default); past it, a job waits for one to finish. For more jobs at once, raise that
+budget (reservations are caps, rarely all used), or make the containers smaller:
+
+```sh
+CONTAINER_MAX_INSTANCE_TYPE=standard-3   # in diffinery.env: no container above 2 vCPUs / 8 GiB
+```
+
+Every container class above it (large and medium runners, imports) then runs on it, with its vCPUs too:
+`standard-2` is 1 vCPU and 6 GiB, so builds slow down. Unset, each class keeps `wrangler.jsonc`'s type.
 
 ## The first administrator
 

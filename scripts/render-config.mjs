@@ -10,7 +10,7 @@
 // the host's last two labels) and sends email from notifications@<host>.
 // --admins sets BOOTSTRAP_ADMINS (comma-separated emails; bootstrap.sh passes what
 // scripts/bootstrap-admins.sh found). Without it, wrangler.jsonc's value stays.
-// From the environment it takes RUNNER_IMAGE (scripts/runner-image.sh),
+// From the environment it takes RUNNER_IMAGE (scripts/runner-image.sh), CONTAINER_MAX_INSTANCE_TYPE,
 // TURNSTILE_SITE_KEY (scripts/turnstile.sh, through bootstrap) and the GitHub App of GitHub
 // runners: GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID and GITHUB_APP_URL.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -55,6 +55,20 @@ if (process.env.RUNNER_IMAGE) {
   for (const c of cfg.containers) {
     c.image = process.env.RUNNER_IMAGE;
     delete c.image_build_context;
+  }
+}
+// The largest instance type a container may have, for a machine smaller than Cloudflare's fleet
+// (Homeflare): a class above it (runners, imports, sandboxes) runs on it instead. celld reserves a running container's whole
+// instance type, so four 12 GiB large runners fill a 60 GiB machine. The capped class has the smaller
+// type's vCPU and memory, though src/runner/sizes.ts still names the larger. Unset, nothing changes.
+const INSTANCE_TYPES = ["lite", "basic", "standard-1", "standard-2", "standard-3", "standard-4"];
+const typeRank = (t) => INSTANCE_TYPES.indexOf({ dev: "lite", standard: "standard-1" }[t] ?? t);
+const maxType = process.env.CONTAINER_MAX_INSTANCE_TYPE?.trim();
+if (maxType) {
+  if (typeRank(maxType) < 0) throw new Error(`CONTAINER_MAX_INSTANCE_TYPE must be one of ${INSTANCE_TYPES.join(", ")}`);
+  for (const c of cfg.containers) {
+    // A custom instance type (an object) is the operator's own choice; leave it.
+    if (typeof c.instance_type === "string" && typeRank(c.instance_type) > typeRank(maxType)) c.instance_type = maxType;
   }
 }
 // The site key of the Turnstile widget scripts/turnstile.sh set up for this hostname (not a
