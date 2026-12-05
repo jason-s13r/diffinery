@@ -20,7 +20,7 @@ tag=$(
   } | sha256sum | cut -c1-24
 )
 : "${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID is required}"
-image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/$name:$tag"
+image="${CLOUDFLARE_CONTAINER_REGISTRY:-registry.cloudflare.com}/$CLOUDFLARE_ACCOUNT_ID/$name:$tag"
 wrangler() { (cd apps/diffinery && pnpm exec wrangler "$@"); }
 
 if ! listed=$(wrangler containers images list --json --filter "(^|/)$name\$" 2>&1); then

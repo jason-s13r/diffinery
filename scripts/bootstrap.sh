@@ -25,7 +25,8 @@ DOMAIN="${DIFFINERY_DOMAIN:-diffinery.com}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/apps/diffinery"
 WRANGLER=(pnpm --dir "$APP" exec wrangler)
-API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+CF_API="${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}"
+API="$CF_API/accounts/$CLOUDFLARE_ACCOUNT_ID"
 
 cf() { # cf METHOD PATH [JSON]
   local method="$1" path="$2" body="${3:-}"
@@ -127,7 +128,7 @@ subscribe_mail_events() {
   if [[ -z "$qid" ]]; then warn "Could not find the diffinery-mail-events queue, so it isn't subscribed to Email Sending's bounce and complaint events."; return; fi
   # The zone that holds the sending domain (the domain itself or a parent), as scripts/email-sending.sh finds it.
   while [[ "$name" == *.* ]]; do
-    zone="$(curl -sS "https://api.cloudflare.com/client/v4/zones?name=$name" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq -r '.result[0].id // empty' || true)"
+    zone="$(curl -sS "${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}/zones?name=$name" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq -r '.result[0].id // empty' || true)"
     [[ -n "$zone" ]] && break
     name="${name#*.}"
   done

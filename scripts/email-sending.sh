@@ -12,7 +12,7 @@ set -euo pipefail
 
 : "${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN}"
 DOMAIN="${MAIL_DOMAIN:-${DIFFINERY_DOMAIN:-diffinery.com}}"
-CF="https://api.cloudflare.com/client/v4"
+CF="${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}"
 
 cf() { curl -sS "$CF$1" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"; }
 warn() { echo "::warning::$*" >&2; }

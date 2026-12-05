@@ -19,6 +19,8 @@
 #   GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_URL
 #                          the GitHub App of GitHub runners (docs/self-hosting/configuration.md#github-runners)
 #   ROLLOUT_WAIT_MINUTES   how long to wait for the container rollout (default 10)
+#   CLOUDFLARE_API_BASE_URL  another Cloudflare-compatible API (default Cloudflare's)
+#   CLOUDFLARE_CONTAINER_REGISTRY  the registry runner images go to (default registry.cloudflare.com)
 #
 # Every step is idempotent: it creates only what is missing and keeps your data and secrets, so run
 # it again to update. Secrets are never printed. Needs Node.js 22+, pnpm, jq, curl, openssl and Docker.
@@ -26,7 +28,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/apps/diffinery"
-CF_API="https://api.cloudflare.com/client/v4"
+CF_API="${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}"
 PLACEHOLDER_D1="00000000-0000-0000-0000-000000000000"
 DRY_RUN=0
 ASK=1
@@ -173,7 +175,7 @@ if ((DRY_RUN)); then
 
   step "Rendering the deploy config (placeholder D1 id) and bundling the Worker"
   # A placeholder runner image: the dry run builds no container image (that needs Docker and the registry).
-  RUNNER_IMAGE="registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID:-00000000000000000000000000000000}/diffinery-runner:dry-run" \
+  RUNNER_IMAGE="${CLOUDFLARE_CONTAINER_REGISTRY:-registry.cloudflare.com}/${CLOUDFLARE_ACCOUNT_ID:-00000000000000000000000000000000}/diffinery-runner:dry-run" \
     node "$ROOT/scripts/render-config.mjs" --d1 "$PLACEHOLDER_D1" ${ACCESS_TEAM_DOMAIN:+--team "$ACCESS_TEAM_DOMAIN"} \
     --public-url "https://$DIFFINERY_DOMAIN" ${DIFFINERY_ZONE:+--zone "$DIFFINERY_ZONE"} --mail-from "$MAIL_FROM" --admins "$ADMINS"
   OUT="$(mktemp -d "${TMPDIR:-/tmp}/diffinery-dry-run.XXXXXX")"
@@ -205,7 +207,7 @@ image_log="$(mktemp "${TMPDIR:-/tmp}/diffinery-image.XXXXXX")"
 env -u GITHUB_ENV "$ROOT/scripts/runner-image.sh" | tee "$image_log"
 RUNNER_IMAGE="$(tail -n 1 "$image_log")"
 rm -f "$image_log"
-[[ "$RUNNER_IMAGE" == registry.cloudflare.com/* ]] || die "scripts/runner-image.sh didn't print the runner image"
+[[ "$RUNNER_IMAGE" == ${CLOUDFLARE_CONTAINER_REGISTRY:-registry.cloudflare.com}/* ]] || die "scripts/runner-image.sh didn't print the runner image"
 export RUNNER_IMAGE
 
 step "Creating or updating Cloudflare resources (scripts/bootstrap.sh)"

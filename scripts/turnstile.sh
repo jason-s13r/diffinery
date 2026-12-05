@@ -43,7 +43,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/apps/diffinery"
 WRANGLER=(pnpm --dir "$APP" exec wrangler)
 WORKER=diffinery
-API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+API="${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}/accounts/$CLOUDFLARE_ACCOUNT_ID"
 WIDGET_NAME="diffinery $DOMAIN"
 PERMISSION="Account → Turnstile → Edit (\"Turnstile Sites Write\" in the API reference)"
 
