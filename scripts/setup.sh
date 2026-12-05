@@ -258,7 +258,10 @@ else
   [[ "$code" == 200 ]] || die "https://$DIFFINERY_DOMAIN/healthz did not return 200 (last: ${code:-no answer}). Check that $DIFFINERY_DOMAIN resolves to the host serving $CF_API and that the Worker started."
 fi
 info "/healthz -> 200"
-curl -sS "https://$DIFFINERY_DOMAIN/login" | grep -q "Sign in with a passkey" || die "/login is not the Diffinery sign-in page: check DIFFINERY_DOMAIN, DIFFINERY_ZONE and the route in apps/diffinery/wrangler.deploy.jsonc"
+# Read the whole page before matching: `curl | grep -q` fails under pipefail when grep stops
+# early and curl can't finish writing (curl: (23) Failed writing body).
+LOGIN_PAGE="$(curl -sS "https://$DIFFINERY_DOMAIN/login" || true)"
+grep -q "Sign in with a passkey" <<<"$LOGIN_PAGE" || die "/login is not the Diffinery sign-in page: check DIFFINERY_DOMAIN, DIFFINERY_ZONE and the route in apps/diffinery/wrangler.deploy.jsonc"
 info "/login serves the passkey sign-in page"
 loc="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "https://$DIFFINERY_DOMAIN/auth/access" || true)"
 if ((ON_CLOUDFLARE == 0)); then

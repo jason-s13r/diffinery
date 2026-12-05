@@ -8,6 +8,8 @@ plus a few commits, each one droppable or fit to send upstream on its own:
   with Cloudflare's API and registry as the defaults.
 - The Homeflare deploy described below, skipping the steps that need Cloudflare
   itself.
+- `scripts/setup.sh` reading the `/login` page before matching it: `curl | grep -q`
+  fails under `pipefail` when grep stops early.
 
 Rebase onto upstream when it moves:
 
